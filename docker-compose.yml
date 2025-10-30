@@ -1,0 +1,64 @@
+services:
+  nginx:
+    image: nginx:alpine
+    container_name: launchpad-nginx
+    restart: unless-stopped
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - '3000:80'
+    depends_on:
+      - strapi
+      - nextjs
+    networks:
+      launchpad:
+        ipv4_address: 172.20.0.2
+
+  strapi:
+    build:
+      context: ./strapi
+      dockerfile: Dockerfile
+    container_name: launchpad-strapi
+    restart: unless-stopped
+    env_file: ./strapi/.env
+    environment:
+      DATABASE_CLIENT: sqlite
+      DATABASE_FILENAME: .tmp/data.db
+      JWT_SECRET: ${JWT_SECRET:-your-jwt-secret-here}
+      ADMIN_JWT_SECRET: ${ADMIN_JWT_SECRET:-your-admin-jwt-secret-here}
+      APP_KEYS: ${APP_KEYS:-your-app-keys-here}
+      NODE_ENV: development
+      PUBLIC_URL: http://localhost:3000
+    volumes:
+      - ./strapi/.tmp:/opt/app/.tmp
+      - ./strapi/public/uploads:/opt/app/public/uploads
+    networks:
+      launchpad:
+        ipv4_address: 172.20.0.10
+
+  nextjs:
+    build:
+      context: ./next
+      dockerfile: Dockerfile
+    container_name: launchpad-nextjs
+    restart: unless-stopped
+    environment:
+      NODE_ENV: development
+      STRAPI_URL: http://strapi:1337
+      STRAPI_API_URL: http://strapi:1337/api
+      NEXT_PUBLIC_STRAPI_URL: http://localhost:3000
+      NEXT_PUBLIC_API_URL: http://localhost:3000/api
+      IMAGE_HOSTNAME: strapi
+    depends_on:
+      - strapi
+    networks:
+      launchpad:
+        ipv4_address: 172.20.0.11
+
+networks:
+  launchpad:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16
+          gateway: 172.20.0.1

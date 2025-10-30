@@ -1,0 +1,17 @@
+node_modules
+.next
+.cache
+.tmp
+.env
+.env.local
+npm-debug.log
+yarn-error.log
+.DS_Store
+*.log
+build
+dist
+.git
+.gitignore
+README.md
+.eslintrc
+.prettierrc
