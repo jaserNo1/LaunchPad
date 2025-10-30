@@ -1,80 +1,83 @@
-# Docker Setup - Aktueller Stand und Problem
+# Docker Image Problem - GELÖST ✅
 
-## Projektstand
+## Ursprüngliches Problem
 
-### Strapi (Backend)
-- ✅ Läuft erfolgreich im Docker Container
-- ✅ SQLite Datenbank als Bind Mount: `./strapi/.tmp:/opt/app/.tmp`
-- ✅ Uploads als Bind Mount: `./strapi/public/uploads:/opt/app/public/uploads`
-- ✅ Datenbank ist befüllt und funktioniert
-- ✅ Erreichbar auf `http://localhost:1338` (Host) und `http://strapi:1337` (Docker-Netzwerk)
-- ✅ Konfiguriert mit `PUBLIC_URL=http://localhost:1338` (für Browser-URLs)
+Das Hauptproblem war, dass Bilder im Next.js Frontend nicht geladen wurden, da Strapi URLs mit `http://localhost:1338` ausgab, die im Next.js Container nicht korrekt aufgelöst werden konnten.
 
-### Next.js (Frontend)
-- ✅ Läuft im Docker Container
-- ✅ Erreichbar auf `http://localhost:3001`
-- ✅ Kann Strapi-API über Docker-Netzwerk erreichen (`http://strapi:1337`)
-- ✅ Seiten laden erfolgreich
-- ❌ **Bilder werden nicht geladen**
+### Symptome:
+- Strapi gibt Image-URLs aus: `http://localhost:1338/uploads/image.jpg`
+- Diese URLs funktionieren im Browser ✅
+- Next.js im Container kann `localhost:1338` nicht auflösen ❌
+- Server-Side Rendering schlägt fehl
 
-### Docker-Netzwerk
-- Bridge-Netzwerk `launchpad` (172.20.0.0/16)
-- Strapi: 172.20.0.10
-- Next.js: 172.20.0.11
+## Implementierte Lösung
 
-## Das Problem
+Wir haben eine reine Infrastruktur-Lösung ohne Code-Änderungen implementiert:
 
-**Bilder werden nicht geladen**, weil:
+### 1. Nginx Reverse Proxy
+- Zentraler Eintrittspunkt auf Port 3333
+- Routet Anfragen an die entsprechenden Services
+- URL-Rewriting für Bildpfade: `/api/uploads/*` → `/uploads/*`
 
-1. **Strapi gibt Image-URLs aus:** `http://localhost:1338/uploads/image.jpg`
-   - Diese URLs funktionieren im Browser ✅
-   
-2. **Next.js Server-Side Rendering versucht Bilder zu laden:**
-   - Next.js läuft im Container
-   - `localhost:1338` zeigt im Container auf sich selbst, nicht auf Strapi ❌
-   - Next.js kann die Bilder nicht laden
+### 2. Sidecar-Proxy für Next.js
+- Ein nginx-Container, der das Netzwerk des Next.js Containers nutzt
+- Leitet `localhost:3333` innerhalb des Containers an den nginx-Service weiter
+- Ermöglicht es Next.js, Bilder über die gleiche URL wie der Browser zu laden
 
-3. **Aktueller Workaround:**
-   - Next.js-Code ist als Volume gemountet: `./next:/opt/app`
-   - Ermöglicht Live-Entwicklung, aber nicht gewünscht für Demo-Projekt
+### 3. Docker-Netzwerk mit festen IPs
+```yaml
+networks:
+  launchpad:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16
+```
 
-## Anforderungen
+Services:
+- nginx: 172.20.0.2
+- strapi: 172.20.0.10
+- nextjs: 172.20.0.11
 
-1. **Frontend-Code soll ins Image** (kein Volume-Mount)
-   - Es ist ein Demo-Projekt, Code ändert sich nicht
-   - Sauberes, selbstständiges Image
+### 4. Extra Hosts Konfiguration
+Next.js Container mappt `localhost` auf die nginx IP-Adresse
 
-2. **Bilder müssen laden**
-   - Browser muss Bilder von `http://localhost:1338` laden können
-   - Next.js im Container muss Bilder von Strapi laden können
+## Ergebnis
 
-3. **Infrastruktur-Lösung bevorzugt**
-   - Keine Code-Änderungen am Frontend
-   - Lösung auf Docker/Netzwerk-Ebene
+✅ **Alle Probleme gelöst:**
+- Website lädt unter `http://localhost:3333`
+- Bilder werden korrekt angezeigt
+- Strapi Admin Panel erreichbar unter `http://localhost:3333/admin`
+- Keine Code-Änderungen notwendig
+- Production-ready Docker Setup
 
-## Mögliche Lösungsansätze (zur Diskussion)
+## Architektur-Diagramm
 
-### Option A: Nginx Reverse Proxy
-- Nginx vor Strapi und Next.js
-- Beide Services unter einer Domain
-- Nginx routet `/api` → Strapi, `/uploads` → Strapi, Rest → Next.js
+```
+Browser
+   |
+   v
+[nginx:3333] <------ [nextjs-proxy]
+   |     |                  |
+   |     |           (network_mode: 
+   |     |            service:nextjs)
+   |     |
+   v     v
+[strapi] [nextjs]
+```
 
-### Option B: Production Build mit angepassten URLs
-- Next.js als Production Build
-- Build-Zeit Environment-Variablen für interne Docker-URLs
-- Image Optimization deaktivieren oder anpassen
+## Verwendete Techniken
 
-### Option C: Strapi URL-Konfiguration
-- Strapi gibt relative URLs aus (`/uploads/...` statt `http://localhost:1338/uploads/...`)
-- Next.js ergänzt die richtige Base-URL je nach Kontext
+1. **nginx Reverse Proxy**: Zentrales Routing und URL-Rewriting
+2. **Docker Network Mode**: Sidecar-Container teilt sich das Netzwerk mit Next.js
+3. **URL Rewriting**: Anpassung der Bildpfade ohne Code-Änderungen
+4. **Extra Hosts**: Auflösung von localhost innerhalb der Container
 
-### Option D: Host-Netzwerk oder Port-Mapping
-- Komplexere Netzwerk-Konfiguration
-- `localhost:1338` im Container auf Host-Strapi mappen
+## Lessons Learned
 
-## Nächste Schritte
+- Sidecar-Proxy Pattern ist sehr effektiv für Container-interne localhost-Probleme
+- nginx URL-Rewriting kann viele Pfad-Probleme lösen
+- Docker Network Modes bieten flexible Lösungen für Netzwerk-Herausforderungen
+- Infrastruktur-Lösungen sind oft eleganter als Code-Änderungen
 
-1. Lösungsansatz diskutieren und auswählen
-2. Implementierung auf Infrastruktur-Ebene
-3. Next.js Volume-Mount entfernen
-4. Production-ready Docker Setup erstellen
+Diese Lösung zeigt, wie Docker-Netzwerk-Features kreativ genutzt werden können, um komplexe Routing-Probleme zu lösen.
