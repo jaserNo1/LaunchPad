@@ -1,3 +1,5 @@
+version: '3.8'
+
 services:
   nginx:
     image: nginx:alpine
@@ -6,13 +8,17 @@ services:
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
     ports:
-      - '3000:80'
+      - "3333:80"
+    expose:
+      - "80"
     depends_on:
       - strapi
       - nextjs
     networks:
       launchpad:
         ipv4_address: 172.20.0.2
+        aliases:
+          - nginx-internal
 
   strapi:
     build:
@@ -20,7 +26,8 @@ services:
       dockerfile: Dockerfile
     container_name: launchpad-strapi
     restart: unless-stopped
-    env_file: ./strapi/.env
+    env_file:
+      - ./strapi/.env
     environment:
       DATABASE_CLIENT: sqlite
       DATABASE_FILENAME: .tmp/data.db
@@ -28,10 +35,13 @@ services:
       ADMIN_JWT_SECRET: ${ADMIN_JWT_SECRET:-your-admin-jwt-secret-here}
       APP_KEYS: ${APP_KEYS:-your-app-keys-here}
       NODE_ENV: development
-      PUBLIC_URL: http://localhost:3000
+      PUBLIC_URL: http://localhost:3333
+      ADMIN_APP_URL: http://localhost:3333/admin
     volumes:
       - ./strapi/.tmp:/opt/app/.tmp
       - ./strapi/public/uploads:/opt/app/public/uploads
+    ports:
+      - "1338:1337"
     networks:
       launchpad:
         ipv4_address: 172.20.0.10
@@ -40,25 +50,58 @@ services:
     build:
       context: ./next
       dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_STRAPI_URL: http://localhost:3333
+        NEXT_PUBLIC_API_URL: http://localhost:3333/api
+        STRAPI_URL: http://strapi:1337
+        STRAPI_API_URL: http://strapi:1337/api
     container_name: launchpad-nextjs
     restart: unless-stopped
     environment:
-      NODE_ENV: development
+      NODE_ENV: production
       STRAPI_URL: http://strapi:1337
       STRAPI_API_URL: http://strapi:1337/api
-      NEXT_PUBLIC_STRAPI_URL: http://localhost:3000
-      NEXT_PUBLIC_API_URL: http://localhost:3000/api
-      IMAGE_HOSTNAME: strapi
+      NEXT_PUBLIC_STRAPI_URL: http://localhost:3333
+      NEXT_PUBLIC_API_URL: http://localhost:3333/api
+      IMAGE_HOSTNAME: localhost
+      NEXT_LOCALE: en
+      NEXT_DEFAULT_LOCALE: en
+      # Interne URLs für Server-Side Rendering
+      INTERNAL_API_URL: http://strapi:1337/api
+      INTERNAL_STRAPI_URL: http://strapi:1337
+    extra_hosts:
+      - "localhost:172.20.0.2"  # nginx IP
     depends_on:
       - strapi
     networks:
       launchpad:
         ipv4_address: 172.20.0.11
 
+  # Sidecar proxy für Next.js
+  nextjs-proxy:
+    image: nginx:alpine
+    container_name: launchpad-nextjs-proxy
+    restart: unless-stopped
+    command: |
+      sh -c "echo 'events { worker_connections 1024; }
+      http {
+        server {
+          listen 3333;
+          location / {
+            proxy_pass http://nginx-internal:80;
+            proxy_set_header Host $$host;
+          }
+        }
+      }' > /etc/nginx/nginx.conf && nginx -g 'daemon off;'"
+    network_mode: "service:nextjs"
+    depends_on:
+      - nginx
+
 networks:
   launchpad:
     driver: bridge
     ipam:
+      driver: default
       config:
         - subnet: 172.20.0.0/16
           gateway: 172.20.0.1
