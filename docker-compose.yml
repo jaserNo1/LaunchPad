@@ -36,12 +36,14 @@ services:
       APP_KEYS: ${APP_KEYS:-your-app-keys-here}
       NODE_ENV: development
       PUBLIC_URL: http://localhost:3333
-      ADMIN_APP_URL: http://localhost:3333/admin
+      CLIENT_URL: http://nginx-internal:80
+      PREVIEW_SECRET: launchpad-preview-secret-2025
     volumes:
       - ./strapi/.tmp:/opt/app/.tmp
       - ./strapi/public/uploads:/opt/app/public/uploads
     ports:
       - "1338:1337"
+      - "5173:5173"
     networks:
       launchpad:
         ipv4_address: 172.20.0.10
